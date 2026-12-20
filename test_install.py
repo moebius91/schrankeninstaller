@@ -1,0 +1,68 @@
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import install
+
+
+class BootstrapTest(unittest.TestCase):
+    def test_selects_highest_stable_release_as_default(self):
+        release = {"draft": False, "prerelease": False}
+        with patch.object(install, "api_json", side_effect=[
+            {**release, "tag_name": "v1.24.0"},
+            [{**release, "tag_name": "v1.24.10"}, {**release, "tag_name": "v1.99.0", "prerelease": True}],
+        ]), patch("builtins.input", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(install.select_release("fixture"), "v1.24.10")
+
+    def test_checkout_rejects_mismatched_commit(self):
+        release = {"tag": "v1.24.0", "object": {"type": "commit", "sha": "a" * 40}}
+        reference = {"object": {"type": "tag", "sha": "b" * 40}}
+        with tempfile.TemporaryDirectory() as work, patch.object(
+            install, "api_json", side_effect=[reference, release]
+        ), patch.object(subprocess, "run") as git, patch.object(subprocess, "check_output", return_value="c" * 40):
+            with self.assertRaisesRegex(ValueError, "ausgecheckte Commit"):
+                install.checkout_release("v1.24.0", "fixture", Path(work) / "checkout")
+        self.assertNotIn("fixture", " ".join(map(str, git.call_args.args[0])))
+
+    def test_token_is_private_and_existing_token_is_preserved(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "private" / "github-token"
+            install.save_token(path, "fixture")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_text().strip(), "fixture")
+            with patch.object(os, "fstat", return_value=SimpleNamespace(st_uid=0, st_mode=path.stat().st_mode)):
+                with self.assertRaisesRegex(ValueError, "inzwischen angelegt"):
+                    install.save_token(path, "different")
+            self.assertEqual(path.read_text().strip(), "fixture")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_declined_install_does_not_save_token_or_start_private_entry(self):
+        def clone(_tag, _token, checkout):
+            checkout.mkdir()
+            (checkout / "install.sh").touch()
+            return {"schrankenserver": "2.23.1", "schrankengui": "2.20.0", "schrankeneinausfahrt": "3.18.0"}
+
+        with (
+            patch.object(os, "geteuid", return_value=0),
+            patch.object(Path, "exists", return_value=False),
+            patch.object(install, "stored_token", return_value="fixture"),
+            patch.object(install, "select_release", return_value="v1.24.0"),
+            patch.object(install, "checkout_release", side_effect=clone),
+            patch("builtins.input", side_effect=["", "n"]),
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(install, "save_token") as save,
+            patch.object(subprocess, "run") as run,
+        ):
+            install.install()
+        save.assert_not_called()
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
