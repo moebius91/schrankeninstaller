@@ -14,11 +14,14 @@ import install
 class BootstrapTest(unittest.TestCase):
     def test_selects_highest_stable_release_as_default(self):
         release = {"draft": False, "prerelease": False}
+        output = io.StringIO()
         with patch.object(install, "api_json", side_effect=[
             {**release, "tag_name": "v1.24.0"},
             [{**release, "tag_name": "v1.24.10"}, {**release, "tag_name": "v1.99.0", "prerelease": True}],
-        ]), patch("builtins.input", return_value=""), contextlib.redirect_stdout(io.StringIO()):
+        ]), patch("builtins.input", return_value="") as prompt, contextlib.redirect_stdout(output):
             self.assertEqual(install.select_release("fixture"), "v1.24.10")
+        self.assertIn("Verfügbare Anlagenversionen: v1.24.10", output.getvalue())
+        prompt.assert_called_once_with("Gewünschte Anlagenversion [v1.24.10]: ")
 
     def test_checkout_rejects_mismatched_commit(self):
         release = {"tag": "v1.24.0", "object": {"type": "commit", "sha": "a" * 40}}

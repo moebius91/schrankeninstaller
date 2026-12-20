@@ -30,6 +30,12 @@ if (( EUID != 0 )); then
     exec sudo -- "${installer_dir}/install.sh"
 fi
 
+if [[ "$(locale charmap 2>/dev/null || true)" != UTF-8 ]]; then
+    export LC_ALL=C.UTF-8
+fi
+# Keep the Python installer and its subprocesses on the same terminal encoding.
+export PYTHONIOENCODING=utf-8
+
 if ! command -v git >/dev/null || ! command -v python3 >/dev/null ||
    ! command -v curl >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
     apt-get update

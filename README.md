@@ -20,6 +20,11 @@ wiederverwendet. Der Installer schlägt die neueste stabile Anlagenversion vor.
 Du kannst eine andere veröffentlichte Version wählen. Vor dem Start siehst du
 die Auswahl und bestätigst sie.
 
+Die Ausgaben und Eingaben der Installation verwenden UTF-8. Auf Debian
+wechselt der Installer bei Bedarf für seinen Prozess und die aufgerufenen
+Programme zu `C.UTF-8`. Das Terminal beziehungsweise der SSH-Client muss
+UTF-8 anzeigen.
+
 Die komplette Kasse enthält Server, GUI und ALPR. Das Pi-Image dient zum
 Schreiben der SD-Karten. Der Terminaldienst läuft auf dem Raspberry Pi.
 
