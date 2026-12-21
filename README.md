@@ -70,6 +70,8 @@ Aktivierung, Rücksicherung und die Geräteprovisionierung. Ein vorbereiteter
 Stand bleibt bei laufendem Terminal gespeichert. Die Aktivierung erfordert
 ein bestätigtes Wartungsfenster. Bei Bedarf den Einstieg zum Rückweg aufrufen.
 
+Ab Installer 1.1.1 beendet **q** die Menü- und Versionsauswahl direkt.
+
 ```bash
 ./install.sh --rollback
 ```

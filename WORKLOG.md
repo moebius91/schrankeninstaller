@@ -1,5 +1,15 @@
 # Worklog
 
+## 2026-12-21 – Installer beenden (1.1.1)
+
+- `install.py` bietet **q zum Abbrechen** in der Terminal-, Debian-,
+  Komponenten- und Versionsauswahl an. Es beendet den Installer mit Status 0.
+  Am Terminal-Hauptmenü wird dabei kein GitHub-Token abgefragt und keine
+  Installation oder Aktivierung gestartet.
+- `VERSION`, `README.md` und `test_install.py` aktualisiert. Acht
+  Installer-Tests bestanden. Der neue Test prüft den Abbruch eines bestehenden
+  Terminals vor GitHub-Zugriff und Dienstwechsel.
+
 ## 2026-12-21 – Fester Installer-Pfad
 
 - `README.md` zeigt den stabilen Ablageort `/opt/schrankeninstaller`,

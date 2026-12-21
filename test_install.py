@@ -66,7 +66,20 @@ class BootstrapTest(unittest.TestCase):
         ]), patch("builtins.input", return_value="") as prompt, contextlib.redirect_stdout(output):
             self.assertEqual(install.select_release("fixture"), "v1.24.10")
         self.assertIn("Verfügbare Anlagenversionen: v1.24.10", output.getvalue())
-        prompt.assert_called_once_with("Gewünschte Anlagenversion [v1.24.10]: ")
+        prompt.assert_called_once_with("Gewünschte Anlagenversion [v1.24.10, q zum Abbrechen]: ")
+
+    def test_terminal_menu_can_quit_before_github_access_or_activation(self):
+        output = io.StringIO()
+        with patch.object(install, "installed_terminal_version", return_value="3.16.0"), \
+                patch.object(install, "terminal_token") as token, patch.object(subprocess, "run") as run, \
+                patch("builtins.input", return_value="q") as prompt, contextlib.redirect_stdout(output):
+            with self.assertRaises(SystemExit) as result:
+                install.run_terminal_menu()
+        self.assertEqual(result.exception.code, 0)
+        prompt.assert_called_once_with("Auswahl [1, q zum Abbrechen]: ")
+        self.assertIn("Installer beendet.", output.getvalue())
+        token.assert_not_called()
+        run.assert_not_called()
 
     def test_checkout_rejects_mismatched_commit(self):
         release = {"tag": "v1.24.0", "object": {"type": "commit", "sha": "a" * 40}}

@@ -97,6 +97,14 @@ def stable(release):
             and RELEASE_TAG.fullmatch(release["tag_name"]))
 
 
+def menu_input(prompt, default):
+    answer = input(f"{prompt} [{default}, q zum Abbrechen]: ").strip()
+    if answer.lower() == "q":
+        print("Installer beendet.")
+        raise SystemExit(0)
+    return answer or default
+
+
 def select_release(token):
     latest = api_json("/releases/latest", token)
     if not stable(latest):
@@ -105,7 +113,7 @@ def select_release(token):
     available = {latest["tag_name"]} | {item["tag_name"] for item in recent if stable(item)}
     tags = sorted(available, key=lambda tag: tuple(map(int, tag[1:].split("."))), reverse=True)
     print("Verfügbare Anlagenversionen: " + ", ".join(tags[:5]), flush=True)
-    tag = input(f"Gewünschte Anlagenversion [{tags[0]}]: ").strip() or tags[0]
+    tag = menu_input("Gewünschte Anlagenversion", tags[0])
     if not RELEASE_TAG.fullmatch(tag):
         raise ValueError("Die Anlagenversion im Format vX.Y.Z angeben.")
     if tag not in tags:
@@ -158,7 +166,7 @@ def select_components():
     for label in ("1  Schrankenserver", "2  Kassen-GUI", "3  ALPR (Kennzeichenerkennung)",
                   "4  Pi-SD-Karten-Image (mit GUI)"):
         print(label)
-    answer = input("Auswahl [1 2 3 4]: ").strip() or "1 2 3 4"
+    answer = menu_input("Auswahl", "1 2 3 4")
     numbers = answer.replace(",", " ").split()
     if not numbers or set(numbers) - {"1", "2", "3", "4"} or len(numbers) != len(set(numbers)):
         raise ValueError("Bitte die gewünschten Komponentennummern einmal angeben.")
@@ -185,14 +193,14 @@ def install():
     if Path("/opt/schrankenanlage/release.json").exists():
         print("Auf dem Rechner ist bereits ein Anlagenrelease installiert.", flush=True)
         print("2  Nur Updateassistent aktualisieren", flush=True)
-        choice = input("Auswahl [2]: ").strip() or "2"
+        choice = menu_input("Auswahl", "2")
         if choice != "2":
             raise ValueError("Für Anlagenupdates den vorhandenen Updateassistenten verwenden.")
     else:
         print("1  Komplette Kasse einrichten: Server, GUI, ALPR und Pi-SD-Karten-Image", flush=True)
         print("2  Nur Updateassistent einrichten", flush=True)
         print("3  Komponenten frei auswählen", flush=True)
-        choice = input("Auswahl [1]: ").strip() or "1"
+        choice = menu_input("Auswahl", "1")
         if choice not in ("1", "2", "3"):
             raise ValueError("Bitte 1, 2 oder 3 wählen.")
 
@@ -388,7 +396,7 @@ def run_terminal_menu(rollback_only=False):
         print("5  Terminal provisionieren")
     else:
         print("1  Raspberry-Pi-Terminal erstmalig installieren")
-    choice = input("Auswahl [1]: ").strip() or "1"
+    choice = menu_input("Auswahl", "1")
     if choice not in (("1", "2", "3", "4", "5") if current else ("1",)):
         raise ValueError("Bitte einen angebotenen Terminal-Installationsweg auswählen.")
     if choice == "4":
