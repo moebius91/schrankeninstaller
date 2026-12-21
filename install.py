@@ -35,6 +35,16 @@ TERMINAL_ACTIONS = {"--update": "1", "--prepare-update": "2", "--apply-update": 
 TERMINAL_BRIDGE = "# Managed by Schrankeninstaller (terminal command)"
 
 
+def public_versions(git):
+    tags = {}
+    for line in git("ls-remote", "--tags", "--refs", PUBLIC_URL).splitlines():
+        sha, ref = line.split()
+        match = RELEASE_TAG.fullmatch(ref.removeprefix("refs/tags/"))
+        if match:
+            tags[tuple(map(int, match.groups()))] = sha, ref
+    return tags
+
+
 def refresh_public_installer(root):
     if not (root / ".git").is_dir():
         return False
@@ -58,12 +68,7 @@ def refresh_public_installer(root):
             return False
         current = (root / "VERSION").read_text().strip()
         print(f"Installer {current}: Prüfe veröffentlichte Versionen auf GitHub.", flush=True)
-        tags = {}
-        for line in git("ls-remote", "--tags", "--refs", PUBLIC_URL).splitlines():
-            sha, ref = line.split()
-            match = RELEASE_TAG.fullmatch(ref.removeprefix("refs/tags/"))
-            if match:
-                tags[tuple(map(int, match.groups()))] = sha, ref
+        tags = public_versions(git)
         if not tags or max(tags) <= tuple(map(int, current.split("."))):
             return False
         expected, ref = tags[max(tags)]
@@ -158,13 +163,17 @@ def menu_input(prompt, default):
     return answer or default
 
 
-def select_release(token):
+def published_release_tags(token):
     latest = api_json("/releases/latest", token)
     if not stable(latest):
         raise ValueError("GitHub meldet kein stabiles Anlagenrelease als neuesten Stand.")
     recent = api_json("/releases?per_page=20", token)
     available = {latest["tag_name"]} | {item["tag_name"] for item in recent if stable(item)}
-    tags = sorted(available, key=lambda tag: tuple(map(int, tag[1:].split("."))), reverse=True)
+    return sorted(available, key=lambda tag: tuple(map(int, tag[1:].split("."))), reverse=True)
+
+
+def select_release(token):
+    tags = published_release_tags(token)
     print("Verfügbare Anlagenversionen: " + ", ".join(tags[:5]), flush=True)
     tag = menu_input("Gewünschte Anlagenversion", tags[0])
     if not RELEASE_TAG.fullmatch(tag):
@@ -176,7 +185,7 @@ def select_release(token):
     return tag
 
 
-def checkout_tag(tag, token, checkout, repository=REPOSITORY, expected_commit=None):
+def tagged_commit(tag, token, repository=REPOSITORY, expected_commit=None):
     def api(endpoint):
         if repository == REPOSITORY:
             return api_json(endpoint, token)
@@ -191,6 +200,11 @@ def checkout_tag(tag, token, checkout, repository=REPOSITORY, expected_commit=No
     commit = tagged["object"]["sha"]
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or (expected_commit is not None and commit != expected_commit):
         raise ValueError(f"Quell-Tag {tag} stimmt nicht mit der veröffentlichten Anlagenfreigabe überein.")
+    return commit
+
+
+def checkout_tag(tag, token, checkout, repository=REPOSITORY, expected_commit=None):
+    commit = tagged_commit(tag, token, repository, expected_commit)
     url = f"https://github.com/{repository}.git"
     auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "SCHRANKEN_GIT_AUTH": f"Authorization: Basic {auth}"}
@@ -321,6 +335,53 @@ def installed_terminal_version():
     return match[1]
 
 
+def check_terminal_update():
+    current = installed_terminal_version()
+    if not current:
+        raise ValueError("Keine installierte Terminalsoftware erkannt.")
+    print(f"Terminal installiert: {current}. Veröffentlichten Stand prüfen.", flush=True)
+    token = stored_token(TOKEN_FILE)
+    if not token:
+        raise ValueError(f"GitHub-Token fehlt unter {TOKEN_FILE}. Den Installer einmal einrichten.")
+    tag = published_release_tags(token)[0]
+    commit = tagged_commit(tag, token)
+    contents = api_json(f"/contents/release.json?ref={commit}", token)
+    if contents["encoding"] != "base64":
+        raise ValueError(f"Anlagenmanifest für {tag} nicht lesbar.")
+    manifest = json.loads(base64.b64decode(contents["content"]))
+    target = manifest["versions"]["schrankeneinausfahrt"]
+    terminal_tag = manifest["tags"]["schrankeneinausfahrt"]
+    terminal_commit = manifest["commits"]["schrankeneinausfahrt"]
+    if (manifest["release"] != tag or terminal_tag != f"v{target}" or
+            not RELEASE_TAG.fullmatch(terminal_tag) or not re.fullmatch(r"[a-f0-9]{40}", terminal_commit)):
+        raise ValueError("Das Anlagenmanifest enthält keinen eindeutigen Terminalstand.")
+    actual_version = tuple(map(int, current.split(".")))
+    target_version = tuple(map(int, target.split(".")))
+    required_server = manifest["versions"]["schrankenserver"]
+    if manifest["api_major"] != 2:
+        result = "Andere API-Hauptversion; Update gesperrt"
+    elif actual_version < target_version:
+        result = f"Update verfügbar; freigegebener Server {required_server} erforderlich"
+    elif actual_version == target_version:
+        result = "Aktuell"
+    else:
+        result = "Installierter Stand ist neuer"
+    print(f"Neueste Anlagenfreigabe: {tag}")
+    print(f"Terminal: installiert {current} | verfügbar {target} | {result}")
+    installer_version = (Path(__file__).resolve().parent / "VERSION").read_text().strip()
+    tags = public_versions(lambda *args: subprocess.check_output(
+        ["git", "-c", "credential.helper=", *args], text=True, timeout=60,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}))
+    if tags:
+        newest = max(tags)
+        installed = tuple(map(int, installer_version.split(".")))
+        result = ("Update verfügbar" if installed < newest else
+                  "Aktuell" if installed == newest else "Installierter Stand ist neuer")
+        print(f"Installer: installiert {installer_version} | verfügbar {'.'.join(map(str, newest))} | {result}")
+    else:
+        print(f"Installer: installiert {installer_version} | veröffentlichter Stand nicht ermittelbar")
+
+
 def existing_terminal_server():
     info = TERMINAL_CONFIG.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
@@ -435,6 +496,8 @@ def install_terminal_command():
     target = Path("/usr/local/bin/schrankenanlage")
     if not target.is_file() or target.is_symlink() or target.stat().st_uid != 0 or target.stat().st_mode & 0o022:
         raise ValueError("Die root-eigene Versionsabfrage des Terminalpakets fehlt.")
+    if target.read_bytes() == source.read_bytes():
+        return
     if TERMINAL_BRIDGE not in target.read_text():
         subprocess.run(["install", "-D", "-m", "0755", target,
                         "/usr/local/lib/schrankeninstaller/terminal-version"], check=True)
@@ -545,12 +608,19 @@ def main(platform, arguments):
     for flag, choice in TERMINAL_ACTIONS.items():
         actions.add_argument(flag, dest="action", action="store_const", const=choice)
     actions.add_argument("--install-command", action="store_true")
+    actions.add_argument("--check-update", action="store_true")
     parser.add_argument("--target")
     args = parser.parse_args(arguments)
     if args.target and (args.action not in ("1", "2", "3") or not RELEASE_TAG.fullmatch(args.target)):
         parser.error("--target erwartet einen Anlagen-Tag vX.Y.Z bei Vorbereitung oder Aktivierung.")
     if platform != "terminal" and (args.install_command or args.action not in (None, "4")):
         parser.error("Auf Debian die Updateoptionen über schrankenanlage aufrufen.")
+    if args.check_update:
+        if platform == "terminal":
+            check_terminal_update()
+        else:
+            subprocess.run(["/usr/local/bin/schrankenanlage", "--check-update"], check=True)
+        return
     installer_root = Path(__file__).resolve().parent
     if refresh_public_installer(installer_root):
         executable = installer_root / "install.sh"
@@ -559,6 +629,8 @@ def main(platform, arguments):
         if args.install_command:
             install_terminal_command()
         else:
+            if installed_terminal_version() and (PUBLIC_HOME / "terminal-command.sh").is_file():
+                install_terminal_command()
             terminal_installer(args.action, args.target)
     elif args.action == "4":
         subprocess.run(["/usr/local/bin/schrankenanlage", "--rollback"], check=True)

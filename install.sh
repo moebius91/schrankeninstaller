@@ -7,11 +7,12 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
         'Fragt bei Bedarf nach dem GitHub-Token für die privaten Auslieferungsrepositorys.' \
         'Pi: --install-command richtet schrankenanlage für ein vorhandenes Terminal ein.' \
         'Pi: --update, --prepare-update und --apply-update starten direkt den gewählten Updateweg.' \
+        '--check-update vergleicht installierte und veröffentlichte Versionen.' \
         '--rollback: letzten verfügbaren Rückweg nach Bestätigung ausführen.'
     exit 0
 fi
 
-if [[ ! -t 0 ]]; then
+if [[ ! -t 0 && "${1:-}" != --check-update ]]; then
     printf '%s\n' 'Bitte in einem interaktiven Terminal starten.' >&2
     exit 1
 fi
@@ -46,6 +47,10 @@ export PYTHONIOENCODING=utf-8
 
 if ! command -v git >/dev/null || ! command -v python3 >/dev/null ||
    ! command -v curl >/dev/null || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    if [[ "${1:-}" == --check-update ]]; then
+        printf 'Die Werkzeuge für die Versionsprüfung fehlen. Den Installer einmal einrichten.\n' >&2
+        exit 1
+    fi
     apt-get update
     apt-get install -y --no-install-recommends git python3 curl ca-certificates
 fi

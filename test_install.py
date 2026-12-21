@@ -1,5 +1,7 @@
 import contextlib
+import base64
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +14,32 @@ import install
 
 
 class BootstrapTest(unittest.TestCase):
+    def test_terminal_check_update_reports_latest_without_refreshing_or_preparing(self):
+        tag = "v1.28.0"
+        manifest = {"release": tag, "api_major": 2,
+                    "versions": {"schrankeneinausfahrt": "3.20.0", "schrankenserver": "2.23.1"},
+                    "tags": {"schrankeneinausfahrt": "v3.20.0"},
+                    "commits": {"schrankeneinausfahrt": "a" * 40}}
+        contents = {"encoding": "base64", "content": base64.b64encode(json.dumps(manifest).encode()).decode()}
+        for current, expected in (("3.19.0", "Update verfügbar"), ("3.20.0", "Aktuell"),
+                                  ("3.21.0", "Installierter Stand ist neuer")):
+            output = io.StringIO()
+            with self.subTest(current=current), patch.object(install, "installed_terminal_version", return_value=current), \
+                    patch.object(install, "stored_token", return_value="fixture"), \
+                    patch.object(install, "published_release_tags", return_value=[tag]), \
+                    patch.object(install, "tagged_commit", return_value="b" * 40), \
+                    patch.object(install, "api_json", return_value=contents), \
+                    patch.object(install, "public_versions", return_value={(1, 3, 0): ("c" * 40, "refs/tags/v1.3.0")}), \
+                    patch.object(install, "refresh_public_installer") as refresh, \
+                    patch.object(install, "terminal_installer") as activate, \
+                    patch.object(install, "save_token") as save, contextlib.redirect_stdout(output):
+                install.main("terminal", ["--check-update"])
+            self.assertIn(f"Terminal: installiert {current} | verfügbar 3.20.0 | {expected}", output.getvalue())
+            self.assertIn("Installer: installiert 1.3.0 | verfügbar 1.3.0 | Aktuell", output.getvalue())
+            refresh.assert_not_called()
+            activate.assert_not_called()
+            save.assert_not_called()
+
     def test_public_checkout_updates_in_place_to_newer_annotated_tag(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

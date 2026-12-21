@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-21 – Terminal- und Installer-Version vergleichen (1.3.0)
+
+- `install.py`, `install.sh` und `terminal-command.sh` unterstützen die lesende Terminalprüfung mit installiertem Stand, neuester stabiler Anlagenfreigabe, Status und erforderlichem Serverstand. Die Version des öffentlichen Installers wird ebenfalls mit den veröffentlichten Tags verglichen. Die Prüfung verwendet das Manifest des annotierten Anlagen-Tags und die vorhandene Token-Datei.
+- Beim regulären Pi-Start werden die Befehle nach der Installer-Selbstaktualisierung bei vorhandener Installation nachgerüstet. Identische Starter werden nicht erneut installiert. Die reine Versionsprüfung hat keinen Dienstwechsel, keine Paketvorbereitung und keinen Token-Schreibzugriff.
+- `VERSION`, `README.md` und `test_install.py` aktualisiert. Elf öffentliche Installer-Tests lokal bestanden, darunter ältere, aktuelle und neuere Terminalstände und der Abbruch vor jeder Aktivierung.
+
 ## 2026-12-21 – Installer-Selbstaktualisierung und direkte Terminalbefehle (1.2.0)
 
 - `install.py` prüft unveränderte Checkouts des offiziellen öffentlichen Repositories auf einen neueren stabilen annotierten Tag, verifiziert Git-Referenz und Paketversion und setzt den ursprünglichen Aufruf nach dem Fast-Forward fort. Lokale Änderungen bleiben erhalten.

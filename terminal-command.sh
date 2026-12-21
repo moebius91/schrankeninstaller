@@ -6,7 +6,7 @@ case "${1:-}" in
     --version)
         exec /usr/local/lib/schrankeninstaller/terminal-version "$@"
         ;;
-    --update|--prepare-update|--apply-update|--rollback|--help|-h)
+    --update|--prepare-update|--apply-update|--rollback|--check-update|--help|-h)
         exec /opt/schrankeninstaller/install.sh "$@"
         ;;
     *)

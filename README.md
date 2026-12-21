@@ -75,6 +75,17 @@ Ab Installer 1.2.0 prüft der Start einen unveränderten Checkout auf
 neuere stabile GitHub-Tags und setzt den ursprünglichen Aufruf danach fort.
 Vorhandene lokale Änderungen bleiben erhalten.
 
+Ab Installer 1.3.0 können vorhandene V2-Terminals den installierten
+Terminal- und Installerstand mit der neuesten veröffentlichten Freigabe
+vergleichen. Die Abfrage zeigt die für ein Terminalupdate benötigte
+Serverversion. Das Terminalprogramm und der Installer werden beim Prüfen
+nicht gewechselt. Ein regulärer Updateaufruf aktualisiert bei Bedarf den
+Installer und bringt den lokalen Befehlsstarter auf den aktuellen Stand.
+
+```bash
+sudo schrankenanlage --check-update
+```
+
 ```bash
 ./install.sh --rollback
 ```
