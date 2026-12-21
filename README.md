@@ -79,9 +79,31 @@ erhalten. Die Gerätezugänge bleiben in der Terminalkonfiguration.
 
 ### Nur den Installer auf einem vorhandenen Pi bereitstellen
 
-Der folgende Befehl legt Installer 1.1.0 unter `/opt` ab und zeigt die Hilfe.
+Der folgende Befehl legt den Installer unter `/opt/schrankeninstaller`
+ab und zeigt die Hilfe.
 Der Terminaldienst läuft dabei mit seiner installierten Version weiter.
 
 ```bash
-sudo git clone --depth 1 --branch v1.1.0 https://github.com/moebius91/schrankeninstaller.git /opt/schrankeninstaller-1.1.0 && /opt/schrankeninstaller-1.1.0/install.sh --help
+sudo git clone --depth 1 https://github.com/moebius91/schrankeninstaller.git /opt/schrankeninstaller && /opt/schrankeninstaller/install.sh --help
+```
+
+Einen bestehenden Checkout unter `/opt/schrankeninstaller-1.1.0` einmal
+umbenennen.
+
+```bash
+test ! -e /opt/schrankeninstaller && sudo mv -T /opt/schrankeninstaller-1.1.0 /opt/schrankeninstaller
+```
+
+Auf Pi oder Debian den abgelegten Installer aus dem öffentlichen Repository
+aktualisieren. Dieser Schritt aktualisiert die Dateien im Checkout.
+
+```bash
+sudo git -C /opt/schrankeninstaller pull --ff-only origin main
+```
+
+Auf einer Kasse danach bei Bedarf den Installer starten und Auswahl **2**
+verwenden. Der Updateassistent kommt aus dem gewählten Anlagenrelease.
+
+```bash
+/opt/schrankeninstaller/install.sh
 ```

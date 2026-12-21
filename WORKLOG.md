@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-21 – Fester Installer-Pfad
+
+- `README.md` zeigt den stabilen Ablageort `/opt/schrankeninstaller`,
+  Aufruf, einmalige Umbenennung bestehender Checkouts und Fast-Forward-Update.
+  Diese Dokumentationsänderung benötigt keine neue Softwareversion.
+
 ## 2026-12-21 – Komponentenauswahl und Raspberry-Pi-Einstieg (1.1.0)
 
 - `install.sh` erkennt Debian 13 amd64 und Raspberry Pi OS Bookworm/Trixie. `install.py` führt auf Debian durch die freie Komponentenauswahl und auf dem Pi durch Erstinstallation, Vorbereitung, bestätigte Aktivierung, Rücksicherung und Provisionierung. Die Freigabe bindet Terminal-Quell-Tag, Commit, Serverversion und HTTPS/API V2 zusammen. Vorbereitungsdaten und Token werden root-privat verwaltet.
