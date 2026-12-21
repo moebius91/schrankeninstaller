@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-21 – Komponentenauswahl und Raspberry-Pi-Einstieg (1.1.0)
+
+- `install.sh` erkennt Debian 13 amd64 und Raspberry Pi OS Bookworm/Trixie. `install.py` führt auf Debian durch die freie Komponentenauswahl und auf dem Pi durch Erstinstallation, Vorbereitung, bestätigte Aktivierung, Rücksicherung und Provisionierung. Die Freigabe bindet Terminal-Quell-Tag, Commit, Serverversion und HTTPS/API V2 zusammen. Vorbereitungsdaten und Token werden root-privat verwaltet.
+- `README.md`, `VERSION` und `test_install.py` nachgeführt. Sieben Installer-Tests unter Debian 13 bestanden. Die echten Aufnahmen zeigen die Pi-Erstinstallation bis zum Installationsbeginn und den Wechsel 3.17.1 auf 3.18.0 einschließlich Rücksicherung in einer isolierten ARM64-Umgebung mit Hardware-Testdienst. Der HTTPS-Healthcheck lief gegen den echten freigegebenen Server 2.23.1. Die Anmeldedaten wurden verdeckt eingegeben.
+- Auf Nutzerfreigabe nur den öffentlichen Installer 1.1.0 veröffentlichen. Für Stuhr den fest getaggten GitHub-Checkout sowie ein separates Archiv der drei Laufzeitdateien bereitstellen. Auf den Pis kann der Installer neben dem aktiven Terminal abgelegt und mit der Hilfe geprüft werden. Der Terminaldienst wird dabei weder aktualisiert noch neu gestartet. Abnahme an physischer Pi-Hardware steht aus.
+
 ## 2026-12-20 – UTF-8 für die geführte Installation (1.0.1)
 
 - `install.sh` prüft die Locale nach dem Wechsel auf root, verwendet bei

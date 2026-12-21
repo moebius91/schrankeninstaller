@@ -3,13 +3,14 @@ set -euo pipefail
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     printf '%s\n' './install.sh' \
-        'Startet die geführte Einrichtung für Debian 13 (amd64).' \
-        'Fragt bei Bedarf nach einem GitHub-Token mit Lesezugriff auf moebius91/schrankenzentrale.'
+        'Startet die geführte Einrichtung für Debian 13 (amd64) oder Raspberry Pi OS.' \
+        'Fragt bei Bedarf nach dem GitHub-Token für die privaten Auslieferungsrepositorys.' \
+        '--rollback: letzten verfügbaren Rückweg nach Bestätigung ausführen.'
     exit 0
 fi
 
-if [[ $# != 0 ]]; then
-    printf '%s\n' 'Aufruf: ./install.sh [--help]' >&2
+if [[ $# != 0 && ( $# != 1 || "${1:-}" != --rollback ) ]]; then
+    printf '%s\n' 'Aufruf: ./install.sh [--help | --rollback]' >&2
     exit 2
 fi
 
@@ -19,15 +20,25 @@ if [[ ! -t 0 ]]; then
 fi
 
 source /etc/os-release
-if [[ "${ID:-}" != debian || "${VERSION_ID:-}" != 13 || "$(uname -m)" != x86_64 ]]; then
-    printf '%s\n' 'Dieser Installer ist für die Kasse auf Debian 13 (amd64) vorgesehen.' \
-        'Auf einem Raspberry Pi den Terminal-Installer oder das vorbereitete SD-Karten-Image verwenden.' >&2
+model=""
+if [[ -r /proc/device-tree/model ]]; then
+    model=$(tr -d '\000' </proc/device-tree/model)
+fi
+architecture=$(uname -m)
+if [[ "${ID:-}" == debian && "${VERSION_ID:-}" == 13 && "$architecture" == x86_64 ]]; then
+    platform=kasse
+elif [[ "$model" == *"Raspberry Pi"* || "${ID:-}" == raspbian ]] &&
+     [[ "$architecture" == aarch64 || "$architecture" == armv7l ]] &&
+     [[ "${VERSION_CODENAME:-}" == bookworm || "${VERSION_CODENAME:-}" == trixie ]]; then
+    platform=terminal
+else
+    printf '%s\n' 'Unterstützt werden Debian 13 (amd64) für Kassenkomponenten und Raspberry Pi OS (Bookworm/Trixie) auf dem Pi.' >&2
     exit 1
 fi
 
 installer_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 if (( EUID != 0 )); then
-    exec sudo -- "${installer_dir}/install.sh"
+    exec sudo -- "${installer_dir}/install.sh" "$@"
 fi
 
 if [[ "$(locale charmap 2>/dev/null || true)" != UTF-8 ]]; then
@@ -42,4 +53,4 @@ if ! command -v git >/dev/null || ! command -v python3 >/dev/null ||
     apt-get install -y --no-install-recommends git python3 curl ca-certificates
 fi
 
-exec python3 -B "${installer_dir}/install.py"
+exec python3 -B "${installer_dir}/install.py" "$platform" "$@"

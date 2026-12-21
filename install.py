@@ -1,23 +1,33 @@
 """Geführter Einstieg in die private Schrankenzentrale-Auslieferung."""
 
 import base64
+import fcntl
 import getpass
 import json
 import os
 from pathlib import Path
+import pwd
+import grp
 import re
+import ssl
 import stat
 import subprocess
+import sys
 import tempfile
 import warnings
+from urllib.parse import urlsplit
+from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler
 
 
 REPOSITORY = "moebius91/schrankenzentrale"
-GIT_URL = f"https://github.com/{REPOSITORY}.git"
-API = f"https://api.github.com/repos/{REPOSITORY}"
+TERMINAL_REPOSITORY = "moebius91/schrankeneinausfahrt"
 TOKEN_FILE = Path("/etc/schrankenanlage/github-token")
 RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 TOKEN = re.compile(r"[a-zA-Z0-9_]+")
+COMPONENTS = ("server", "gui", "alpr", "pi-image")
+TERMINAL_DIR = Path("/opt/schrankeneinausfahrt")
+TERMINAL_CONFIG = Path("/etc/schrankeneinausfahrt/env")
+PREPARED_TERMINAL = Path("/var/lib/schrankeninstaller/terminal-update.json")
 
 
 def stored_token(path):
@@ -37,11 +47,11 @@ def stored_token(path):
     return token
 
 
-def request_token():
+def request_token(repository=REPOSITORY):
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
-            token = getpass.getpass(f"GitHub-Token mit Lesezugriff auf {REPOSITORY}: ").strip()
+            token = getpass.getpass(f"GitHub-Token mit Lesezugriff auf {repository}: ").strip()
         except getpass.GetPassWarning as error:
             raise ValueError("Für die verdeckte Token-Eingabe ein interaktives Terminal öffnen.") from error
     if not TOKEN.fullmatch(token):
@@ -49,28 +59,36 @@ def request_token():
     return token
 
 
-def save_token(path, token):
+def save_token(path, token, previous_token=None):
     path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent) as staged:
-        staged.write(token + "\n")
-        staged.flush()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as staged:
+        staged_path = Path(staged.name)
         try:
-            os.link(staged.name, path)
-        except FileExistsError:
-            if stored_token(path) != token:
-                raise ValueError(f"{path} wurde inzwischen angelegt. Installer erneut starten.")
+            staged.write(token + "\n")
+            staged.flush()
+            try:
+                os.link(staged_path, path)
+            except FileExistsError:
+                current = stored_token(path)
+                if current != token:
+                    if previous_token is None or current != previous_token:
+                        raise ValueError(f"{path} wurde inzwischen angelegt. Installer erneut starten.")
+                    staged_path.replace(path)
+        finally:
+            staged_path.unlink(missing_ok=True)
 
 
-def api_json(endpoint, token):
+def api_json(endpoint, token, repository=REPOSITORY):
     headers = f'header = "Authorization: Bearer {token}"\nheader = "Accept: application/vnd.github+json"\n'
     result = subprocess.run(
         ["curl", "--disable", "--config", "-", "--fail", "--silent", "--show-error",
-         "--proto", "=https", "--connect-timeout", "20", "--max-time", "60", API + endpoint],
+         "--proto", "=https", "--connect-timeout", "20", "--max-time", "60",
+         f"https://api.github.com/repos/{repository}" + endpoint],
         input=headers, text=True, capture_output=True,
     )
     if result.returncode:
         raise ValueError(f"GitHub-Abruf fehlgeschlagen: {result.stderr.strip()}\n"
-                         f"Token und Lesezugriff auf {REPOSITORY} prüfen.")
+                         f"Token und Lesezugriff auf {repository} prüfen.")
     return json.loads(result.stdout)
 
 
@@ -97,28 +115,68 @@ def select_release(token):
     return tag
 
 
-def checkout_release(tag, token, checkout):
-    reference = api_json(f"/git/ref/tags/{tag}", token)["object"]
+def checkout_tag(tag, token, checkout, repository=REPOSITORY, expected_commit=None):
+    def api(endpoint):
+        if repository == REPOSITORY:
+            return api_json(endpoint, token)
+        return api_json(endpoint, token, repository)
+
+    reference = api(f"/git/ref/tags/{tag}")["object"]
     if reference["type"] != "tag" or not re.fullmatch(r"[a-f0-9]{40}", reference["sha"]):
         raise ValueError(f"Der Anlagen-Tag {tag} ist kein annotierter Tag.")
-    tagged = api_json(f"/git/tags/{reference['sha']}", token)
+    tagged = api(f"/git/tags/{reference['sha']}")
     if tagged["tag"] != tag or tagged["object"]["type"] != "commit":
         raise ValueError(f"Der Anlagen-Tag {tag} verweist nicht direkt auf einen Commit.")
+    commit = tagged["object"]["sha"]
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or (expected_commit is not None and commit != expected_commit):
+        raise ValueError(f"Quell-Tag {tag} stimmt nicht mit der veröffentlichten Anlagenfreigabe überein.")
+    url = f"https://github.com/{repository}.git"
     auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "SCHRANKEN_GIT_AUTH": f"Authorization: Basic {auth}"}
     subprocess.run(
         ["git", "-c", "credential.helper=", "-c", "advice.detachedHead=false",
-         f"--config-env=http.{GIT_URL}.extraHeader=SCHRANKEN_GIT_AUTH",
-         "clone", "--quiet", "--single-branch", "--branch", tag, GIT_URL, checkout],
+         f"--config-env=http.{url}.extraHeader=SCHRANKEN_GIT_AUTH",
+         "clone", "--quiet", "--single-branch", "--branch", tag, url, checkout],
         env=environment, check=True,
     )
     head = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip()
-    if head != tagged["object"]["sha"]:
+    if head != commit:
         raise ValueError(f"Der ausgecheckte Commit stimmt nicht mit dem Anlagen-Tag {tag} überein.")
+    return commit
+
+
+def checkout_release(tag, token, checkout):
+    checkout_tag(tag, token, checkout)
     manifest = json.loads((checkout / "release.json").read_text())
     if manifest["release"] != tag:
         raise ValueError(f"Das Anlagenmanifest stimmt nicht mit dem Tag {tag} überein.")
     return manifest["versions"]
+
+
+def select_components():
+    print("Komponenten auswählen (mehrere Nummern mit Leerzeichen trennen):")
+    for label in ("1  Schrankenserver", "2  Kassen-GUI", "3  ALPR (Kennzeichenerkennung)",
+                  "4  Pi-SD-Karten-Image (mit GUI)"):
+        print(label)
+    answer = input("Auswahl [1 2 3 4]: ").strip() or "1 2 3 4"
+    numbers = answer.replace(",", " ").split()
+    if not numbers or set(numbers) - {"1", "2", "3", "4"} or len(numbers) != len(set(numbers)):
+        raise ValueError("Bitte die gewünschten Komponentennummern einmal angeben.")
+    selected = tuple(name for index, name in enumerate(COMPONENTS, 1) if str(index) in numbers)
+    if "pi-image" in selected and "gui" not in selected:
+        raise ValueError("Das Pi-SD-Karten-Image benötigt die Kassen-GUI zum Schreiben. Bitte GUI mit auswählen.")
+    return selected
+
+
+def confirm(message):
+    return input(f"{message}? [j/N]: ").strip().lower() in ("j", "ja")
+
+
+def describe_components(components, versions):
+    labels = {"server": f"Schrankenserver {versions['schrankenserver']}",
+              "gui": f"Kassen-GUI {versions['schrankengui']}",
+              "alpr": "ALPR", "pi-image": f"Pi-SD-Karten-Image {versions['schrankeneinausfahrt']}"}
+    return ", ".join(labels[name] for name in components)
 
 
 def install():
@@ -131,37 +189,274 @@ def install():
         if choice != "2":
             raise ValueError("Für Anlagenupdates den vorhandenen Updateassistenten verwenden.")
     else:
-        print("1  Kasse einrichten: Server, GUI, ALPR und Pi-SD-Karten-Image", flush=True)
+        print("1  Komplette Kasse einrichten: Server, GUI, ALPR und Pi-SD-Karten-Image", flush=True)
         print("2  Nur Updateassistent einrichten", flush=True)
+        print("3  Komponenten frei auswählen", flush=True)
         choice = input("Auswahl [1]: ").strip() or "1"
-        if choice not in ("1", "2"):
-            raise ValueError("Bitte 1 für die Kasse oder 2 für den Updateassistenten wählen.")
+        if choice not in ("1", "2", "3"):
+            raise ValueError("Bitte 1, 2 oder 3 wählen.")
+
+    components = select_components() if choice == "3" else COMPONENTS
 
     token = stored_token(TOKEN_FILE) or request_token()
     tag = select_release(token)
     with tempfile.TemporaryDirectory(prefix="schrankeninstaller-") as work:
         checkout = Path(work) / "release"
         versions = checkout_release(tag, token, checkout)
-        if choice == "1":
-            action = (f"Kasse mit Server {versions['schrankenserver']}, GUI {versions['schrankengui']}, "
-                      f"ALPR und Kartenimage {versions['schrankeneinausfahrt']} installieren")
+        arguments = []
+        if choice in ("1", "3"):
+            action = f"{describe_components(components, versions)} installieren"
             entry = checkout / "install.sh"
+            if components != COMPONENTS:
+                if not (checkout / "runtime/component_selection.py").is_file():
+                    raise ValueError(f"{tag} unterstützt noch keine freie Komponentenauswahl. "
+                                     "Ein Anlagenrelease mit Setup ab 1.16.0 auswählen.")
+                arguments = ["--components", ",".join(components)]
         else:
             action = f"Nur Updateassistent aus Setup {versions['setup']} installieren"
             entry = checkout / "runtime/install-version-command.sh"
         if not entry.is_file():
             raise ValueError(f"{tag} unterstützt diese Auswahl nicht. Ein neueres Anlagenrelease wählen.")
-        if input(f"{action}? [j/N]: ").strip().lower() not in ("j", "ja"):
+        if not confirm(action):
             print("Installation abgebrochen.")
             return
         save_token(TOKEN_FILE, token)
-        subprocess.run(["bash", entry], cwd=checkout, check=True)
+        subprocess.run(["bash", entry, *arguments], cwd=checkout, check=True)
         print("Installation abgeschlossen.")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("Der Schrankenserver darf nicht auf einen anderen Endpunkt umleiten.")
+
+
+def verify_terminal_server(url, certificate, expected):
+    print(f"Dieses Anlagenrelease setzt die freigegebene Kombination mit Server {expected} voraus.")
+    actual = input("Installierte Serverversion (auf dem Server schrankenanlage --version): ").strip()
+    if actual != expected:
+        raise ValueError(f"Server {actual} ist für dieses Ziel nicht freigegeben. Benötigt wird Server {expected}. "
+                         "Eine zum Server passende Anlagenversion wählen oder den Server zuerst aktualisieren.")
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+            or any(ord(char) <= 32 for char in url)):
+        raise ValueError("Bitte die HTTPS-Basisadresse des Schrankenservers ohne Zugangsdaten angeben.")
+    context = ssl.create_default_context(cafile=str(certificate))
+    with build_opener(HTTPSHandler(context=context), NoRedirect()).open(
+            url.rstrip("/") + "/api/health", timeout=10) as response:
+        if (response.status != 200 or response.read(16).strip() != b"OK"
+                or response.headers.get("X-Schranken-Api-Version", "").split(".")[0] != "2"):
+            raise ValueError("Der Schrankenserver ist nicht betriebsbereit oder meldet keine API V2.")
+    print("Serververbindung mit TLS und API V2 geprüft.")
+
+
+def installed_terminal_version():
+    source = TERMINAL_DIR / "schranken_terminal/__init__.py"
+    if not source.is_file():
+        return None
+    match = re.search(r'^__version__ = "(\d+\.\d+\.\d+)"$', source.read_text(), re.M)
+    if not match:
+        raise ValueError("Die installierte Terminalversion ist nicht lesbar.")
+    return match[1]
+
+
+def existing_terminal_server():
+    info = TERMINAL_CONFIG.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError("Die Terminalkonfiguration ist nicht als geschützte Root-Datei eingerichtet.")
+    values = subprocess.check_output(
+        ["bash", "-ec", 'source "$1"; printf "%s\\0%s\\0" "$SCHRANKEN_BASE_URL" "$SCHRANKEN_CA_CERT"',
+         "bash", TERMINAL_CONFIG]).decode().split("\0")
+    certificate = Path(values[1])
+    if not certificate.is_absolute():
+        certificate = TERMINAL_DIR / certificate
+    return values[0], certificate
+
+
+def checkout_terminal(manifest, token, package):
+    if manifest["api_major"] != 2:
+        raise ValueError("Der Terminalinstaller benötigt ein V2-Anlagenrelease.")
+    version = manifest["versions"]["schrankeneinausfahrt"]
+    tag = manifest["tags"]["schrankeneinausfahrt"]
+    commit = manifest["commits"]["schrankeneinausfahrt"]
+    if tag != f"v{version}" or not RELEASE_TAG.fullmatch(tag):
+        raise ValueError("Das Anlagenrelease enthält keinen stabilen Terminal-Tag.")
+    checkout_tag(tag, token, package, TERMINAL_REPOSITORY, commit)
+    marker = {"version": version, "source_commit": commit}
+    (package / "build-info.json").write_text(json.dumps(marker) + "\n")
+    return package / "install/install.sh"
+
+
+def terminal_identity(package):
+    url = input("HTTPS-Adresse des Schrankenservers: ").strip().rstrip("/")
+    certificate = Path(input("Pfad zum öffentlichen CA-Zertifikat: ").strip()).expanduser()
+    device_id = input("Geräte-ID (z. B. entry-1): ").strip()
+    site_id = input("Standort-ID [site-1]: ").strip() or "site-1"
+    mode = input("Terminalrolle [Einfahrt/Ausfahrt]: ").strip().lower()
+    modes = {"einfahrt": "entry", "ausfahrt": "exit", "entry": "entry", "exit": "exit"}
+    if mode not in modes or not all(re.fullmatch(r"[a-zA-Z0-9_.-]+", value) for value in (device_id, site_id)):
+        raise ValueError("Eine eindeutige Geräte-ID, Standort-ID und Einfahrt oder Ausfahrt angeben.")
+    credential = getpass.getpass("Gerätezugang des Servers (dev_…): ").strip()
+    if not re.fullmatch(r"dev_[^\s<>]+", credential):
+        raise ValueError("Ein gültiger Gerätezugang des Schrankenservers ist erforderlich.")
+    profile = input("Pfad zum Hardwareprofil [veröffentlichtes Basisprofil]: ").strip()
+    profile = Path(profile).expanduser() if profile else package / "deploy/pi-gen/profiles/base/hardware_profile.json"
+    if not profile.is_file():
+        raise ValueError(f"Hardwareprofil nicht gefunden: {profile}")
+    subprocess.run([sys.executable, "-B", "-c",
+                    "from schranken_terminal.hardware_profile import load_runtime_hardware_settings; "
+                    "import sys; load_runtime_hardware_settings(sys.argv[1], {})",
+                    str(profile.resolve())], cwd=package, check=True)
+    return url, certificate, device_id, site_id, modes[mode], credential, profile
+
+
+def provision_terminal(identity):
+    url, certificate, device, site, mode, credential, profile = identity
+    config_dir = TERMINAL_CONFIG.parent
+    ca_target = config_dir / "ca.pem"
+    profile_target = config_dir / "hardware_profile.json"
+    for source, target in ((certificate, ca_target), (profile, profile_target)):
+        if source.resolve() != target.resolve():
+            subprocess.run(["install", "-m", "0644", source, target], check=True)
+    values = "\n".join((url, credential, str(ca_target), device, site, mode)) + "\n"
+    subprocess.run(["bash", TERMINAL_DIR / "install/provision_device.sh"],
+                   input=values, text=True, check=True)
+
+
+def terminal_service_environment():
+    username = os.environ.get("SUDO_USER") or "pi"
+    try:
+        user = pwd.getpwnam(username)
+    except KeyError:
+        username = input("Vorhandener Raspberry-Pi-Benutzer für den Terminaldienst: ").strip()
+        user = pwd.getpwnam(username)
+    if user.pw_uid == 0:
+        raise ValueError("Der Terminaldienst benötigt einen eigenen unprivilegierten Benutzer.")
+    return {**os.environ, "SERVICE_USER": username, "SERVICE_GROUP": grp.getgrgid(user.pw_gid).gr_name}
+
+
+def terminal_token():
+    repositories = f"{REPOSITORY} und {TERMINAL_REPOSITORY}"
+    previous = stored_token(TOKEN_FILE)
+    if previous:
+        try:
+            api_json("", previous, TERMINAL_REPOSITORY)
+            return previous, None
+        except ValueError:
+            print("Der bisherige Token erlaubt keinen Abruf des Terminalrepositorys. "
+                  "Bitte einen neuen Token mit Zugriff auf beide Repositorys eingeben.")
+    token = request_token(repositories)
+    api_json("", token, TERMINAL_REPOSITORY)
+    api_json("", token)
+    return token, previous
+
+
+def write_terminal_preparation(manifest):
+    PREPARED_TERMINAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=PREPARED_TERMINAL.parent, delete=False) as file:
+        staged = Path(file.name)
+        try:
+            json.dump(manifest, file)
+            file.flush()
+            os.fsync(file.fileno())
+            staged.replace(PREPARED_TERMINAL)
+        finally:
+            staged.unlink(missing_ok=True)
+
+
+def terminal_installer(rollback_only=False):
+    PREPARED_TERMINAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (PREPARED_TERMINAL.parent / "terminal.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_terminal_menu(rollback_only)
+
+
+def run_terminal_menu(rollback_only=False):
+    current = installed_terminal_version()
+    if rollback_only:
+        if not current:
+            raise ValueError("Für die Rücksicherung muss ein Terminal installiert sein.")
+        if confirm("Vorherigen Terminalstand im Wartungsfenster wiederherstellen"):
+            subprocess.run(["bash", TERMINAL_DIR / "install/install.sh", "--rollback"], check=True)
+        return
+    if current:
+        print(f"Installiertes Terminal: {current}")
+        print("1  Terminal aktualisieren (vorbereiten und bestätigen)")
+        print("2  Update bei laufendem Terminal vorbereiten")
+        print("3  Vorbereitetes Update aktivieren")
+        print("4  Vorherigen Stand wiederherstellen")
+        print("5  Terminal provisionieren")
+    else:
+        print("1  Raspberry-Pi-Terminal erstmalig installieren")
+    choice = input("Auswahl [1]: ").strip() or "1"
+    if choice not in (("1", "2", "3", "4", "5") if current else ("1",)):
+        raise ValueError("Bitte einen angebotenen Terminal-Installationsweg auswählen.")
+    if choice == "4":
+        if confirm("Vorherigen Terminalstand im Wartungsfenster wiederherstellen"):
+            subprocess.run(["bash", TERMINAL_DIR / "install/install.sh", "--rollback"], check=True)
+        return
+
+    token, previous_token = terminal_token()
+    if choice == "3":
+        if not PREPARED_TERMINAL.is_file():
+            raise ValueError("Kein vorbereitetes Paket vorhanden. Zuerst Auswahl 2 ausführen.")
+        previous = json.loads(PREPARED_TERMINAL.read_text())
+        tag = previous["release"]
+    else:
+        tag = select_release(token)
+    with tempfile.TemporaryDirectory(prefix="schrankeninstaller-pi-") as work:
+        checkout = Path(work) / "release"
+        checkout_release(tag, token, checkout)
+        manifest = json.loads((checkout / "release.json").read_text())
+        target = manifest["versions"]["schrankeneinausfahrt"]
+        if choice == "3" and manifest != previous:
+            raise ValueError("Der vorbereitete Anlagenstand hat sich geändert. Update erneut vorbereiten.")
+        if current and choice != "5" and tuple(map(int, target.split("."))) <= tuple(map(int, current.split("."))):
+            raise ValueError(f"Terminal {current} ist bereits installiert oder neuer als {target}. "
+                             "Für den geprüften Rückweg Auswahl 4 verwenden.")
+        if current and choice == "5" and current != target:
+            raise ValueError("Zur Provisionierung das Anlagenrelease der installierten Terminalversion wählen.")
+        print(f"Anlagenrelease {tag}: Terminal {target}, kompatibler Server {manifest['versions']['schrankenserver']}.")
+        package = Path(work) / "terminal"
+        entry = checkout_terminal(manifest, token, package)
+        identity = terminal_identity(package) if not current or choice == "5" else None
+        url, certificate = identity[:2] if identity else existing_terminal_server()
+        verify_terminal_server(url, certificate, manifest["versions"]["schrankenserver"])
+        if choice == "5":
+            if confirm("Geräteprovisionierung übernehmen und Terminaldienst starten"):
+                save_token(TOKEN_FILE, token, previous_token)
+                provision_terminal(identity)
+            return
+        if not current:
+            if not confirm(f"Terminal {target} installieren und provisionieren"):
+                return
+            save_token(TOKEN_FILE, token, previous_token)
+            subprocess.run(["bash", entry], cwd=package, env=terminal_service_environment(), check=True)
+            provision_terminal(identity)
+            return
+        if choice in ("1", "2"):
+            if not confirm(f"Terminalupdate {current} → {target} bei laufendem Dienst vorbereiten"):
+                return
+            save_token(TOKEN_FILE, token, previous_token)
+            subprocess.run(["bash", entry, "--prepare"], cwd=package, check=True)
+            write_terminal_preparation(manifest)
+            if choice == "2":
+                print("Vorbereitung abgeschlossen. Zur späteren Aktivierung Installer erneut starten und Auswahl 3 wählen.")
+                return
+        if confirm(f"Terminal {target} im Wartungsfenster aktivieren"):
+            save_token(TOKEN_FILE, token, previous_token)
+            subprocess.run(["bash", entry, "--apply-prepared"], cwd=package, check=True)
+            PREPARED_TERMINAL.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     try:
-        install()
+        if len(sys.argv) > 1 and sys.argv[1] == "terminal":
+            terminal_installer("--rollback" in sys.argv[2:])
+        elif "--rollback" in sys.argv[2:]:
+            subprocess.run(["/usr/local/bin/schrankenanlage", "--rollback"], check=True)
+        else:
+            install()
     except (KeyboardInterrupt, EOFError):
         raise SystemExit("\nInstallation abgebrochen.") from None
     except (OSError, ValueError, KeyError) as error:

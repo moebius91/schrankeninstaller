@@ -1,5 +1,7 @@
 # Schrankeninstaller
 
+## Debian 13
+
 Auf Debian 13 (amd64) als Benutzer mit sudo-Rechten im gewünschten Arbeitsverzeichnis ausführen.
 
 ```bash
@@ -12,8 +14,13 @@ In einem bereits vorhandenen, leeren Zielordner kannst du direkt dorthin klonen.
 git clone https://github.com/moebius91/schrankeninstaller.git . && ./install.sh
 ```
 
-Der Installer fragt, ob du die komplette Kasse oder nur den Updateassistenten
-einrichten möchtest. Für den privaten Download brauchst du einen GitHub-Token
+Der Installer bietet die komplette Kasse, den eigenständigen Updateassistenten
+und die freie Komponentenauswahl an. Bei freier Auswahl die gewünschten Nummern
+eingeben, zum Beispiel `1 3` für Server und ALPR. Das Pi-SD-Karten-Image ist
+mit mindestens der GUI auswählbar. Teilsysteme benötigen ein Anlagenrelease
+mit Setup ab 1.16.0.
+
+Für den privaten Download brauchst du einen GitHub-Token
 mit Lesezugriff auf `moebius91/schrankenzentrale`. Gib ihn ein, sobald der
 Installer verdeckt danach fragt. Ein bereits eingerichteter Token wird
 wiederverwendet. Der Installer schlägt die neueste stabile Anlagenversion vor.
@@ -27,9 +34,54 @@ UTF-8 anzeigen.
 
 Die komplette Kasse enthält Server, GUI und ALPR. Das Pi-Image dient zum
 Schreiben der SD-Karten. Der Terminaldienst läuft auf dem Raspberry Pi.
+Eine GUI ohne lokalen Server fragt dessen HTTPS-Adresse, öffentliches
+CA-Zertifikat und installierte Serverversion ab. Ein Server ohne lokales ALPR
+kann bei der Einrichtung einen externen ALPR-Endpunkt erhalten. Der bisherige
+Kassen-Updateassistent unterstützt Gesamtupdates auf vollständigen Kassen
+und freigegebene Einzelupdates bei einem lokalen Server-GUI-Paar.
 
 Die privaten Pakete und die Prüfung ihrer Prüfsummen übernimmt der Installer
 des ausgewählten Anlagenreleases. Der Token wird für spätere Updates in
 `/etc/schrankenanlage/github-token` mit Modus `0600` für root abgelegt.
 Bei installiertem Anlagenrelease bietet dieser Einstieg die eigenständige
 Aktualisierung des Assistenten an.
+
+## Raspberry Pi OS
+
+Auf dem Raspberry Pi mit Bookworm oder Trixie denselben Einstieg ausführen.
+
+```bash
+git clone https://github.com/moebius91/schrankeninstaller.git && cd schrankeninstaller && ./install.sh
+```
+
+Der Installer erkennt die Pi-Rolle. Der GitHub-Token benötigt für diesen Weg
+Lesezugriff auf `moebius91/schrankenzentrale` und
+`moebius91/schrankeneinausfahrt`. Bei der Erstinstallation das Anlagenrelease,
+den Server, dessen CA-Zertifikat, Gerätezugang, Standort, Einfahrt oder
+Ausfahrt und das Hardwareprofil wählen. Die Serverversion muss der
+freigegebenen Kombination im Anlagenrelease entsprechen. Solange der Server
+seine genaue Softwareversion nicht über eine API meldet, wird sie auf dem
+Server abgelesen und bei der Einrichtung eingegeben. Der Assistent prüft
+zusätzlich HTTPS und API V2.
+
+Bei einem eingerichteten Terminal denselben Installer erneut starten.
+Die Auswahl bietet ein geführtes Update, getrennte Vorbereitung und
+Aktivierung, Rücksicherung und die Geräteprovisionierung. Ein vorbereiteter
+Stand bleibt bei laufendem Terminal gespeichert. Die Aktivierung erfordert
+ein bestätigtes Wartungsfenster. Bei Bedarf den Einstieg zum Rückweg aufrufen.
+
+```bash
+./install.sh --rollback
+```
+
+Ein vorhandener ungeeigneter Terminal-Downloadtoken kann geführten Ersatz
+erhalten. Die Gerätezugänge bleiben in der Terminalkonfiguration.
+
+### Nur den Installer auf einem vorhandenen Pi bereitstellen
+
+Der folgende Befehl legt Installer 1.1.0 unter `/opt` ab und zeigt die Hilfe.
+Der Terminaldienst läuft dabei mit seiner installierten Version weiter.
+
+```bash
+sudo git clone --depth 1 --branch v1.1.0 https://github.com/moebius91/schrankeninstaller.git /opt/schrankeninstaller-1.1.0 && /opt/schrankeninstaller-1.1.0/install.sh --help
+```

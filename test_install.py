@@ -12,6 +12,51 @@ import install
 
 
 class BootstrapTest(unittest.TestCase):
+    def test_free_component_selection_is_canonical_and_rejects_image_without_gui(self):
+        with patch("builtins.input", return_value="3 1"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(install.select_components(), ("server", "alpr"))
+        with patch("builtins.input", return_value="4"), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "benötigt die Kassen-GUI"):
+                install.select_components()
+
+    def test_selected_install_calls_the_private_installer_with_only_selected_roles(self):
+        def clone(_tag, _token, checkout):
+            checkout.mkdir()
+            (checkout / "install.sh").touch()
+            (checkout / "runtime").mkdir()
+            (checkout / "runtime/component_selection.py").touch()
+            return {"schrankenserver": "2.23.1", "schrankengui": "2.20.0",
+                    "schrankeneinausfahrt": "3.18.0", "setup": "1.16.0"}
+
+        with (
+            patch.object(os, "geteuid", return_value=0),
+            patch.object(install, "stored_token", return_value="fixture"),
+            patch.object(install, "select_release", return_value="v1.25.0"),
+            patch.object(install, "checkout_release", side_effect=clone),
+            patch("builtins.input", side_effect=["3", "1 3", "ja"]),
+            contextlib.redirect_stdout(io.StringIO()),
+            patch.object(install, "save_token"),
+            patch.object(subprocess, "run") as run,
+        ):
+            install.install()
+        self.assertEqual(run.call_args.args[0][-2:], ["--components", "server,alpr"])
+
+    def test_terminal_checkout_is_pinned_to_the_manifest_commit(self):
+        manifest = {"api_major": 2, "versions": {"schrankeneinausfahrt": "3.18.0"},
+                    "tags": {"schrankeneinausfahrt": "v3.18.0"},
+                    "commits": {"schrankeneinausfahrt": "a" * 40}}
+        with tempfile.TemporaryDirectory() as work:
+            package = Path(work) / "terminal"
+            with patch.object(install, "checkout_tag", side_effect=lambda *args: package.mkdir()) as checkout:
+                entry = install.checkout_terminal(manifest, "fixture", package)
+            checkout.assert_called_once_with("v3.18.0", "fixture", package,
+                                             install.TERMINAL_REPOSITORY, "a" * 40)
+            self.assertEqual(entry, package / "install/install.sh")
+            self.assertIn("a" * 40, (package / "build-info.json").read_text())
+        manifest["tags"]["schrankeneinausfahrt"] = "v3.18.1"
+        with self.assertRaisesRegex(ValueError, "stabilen Terminal-Tag"):
+            install.checkout_terminal(manifest, "fixture", Path("/unused"))
+
     def test_selects_highest_stable_release_as_default(self):
         release = {"draft": False, "prerelease": False}
         output = io.StringIO()
@@ -42,7 +87,8 @@ class BootstrapTest(unittest.TestCase):
             with patch.object(os, "fstat", return_value=SimpleNamespace(st_uid=0, st_mode=path.stat().st_mode)):
                 with self.assertRaisesRegex(ValueError, "inzwischen angelegt"):
                     install.save_token(path, "different")
-            self.assertEqual(path.read_text().strip(), "fixture")
+                install.save_token(path, "new_token", previous_token="fixture")
+            self.assertEqual(path.read_text().strip(), "new_token")
             self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_declined_install_does_not_save_token_or_start_private_entry(self):
