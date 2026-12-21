@@ -1,5 +1,11 @@
 # Worklog
 
+## 2026-12-21 – Installer-Selbstaktualisierung und direkte Terminalbefehle (1.2.0)
+
+- `install.py` prüft unveränderte Checkouts des offiziellen öffentlichen Repositories auf einen neueren stabilen annotierten Tag, verifiziert Git-Referenz und Paketversion und setzt den ursprünglichen Aufruf nach dem Fast-Forward fort. Lokale Änderungen bleiben erhalten.
+- `install.sh`, `install.py` und `terminal-command.sh` bieten direkte Terminalaktionen sowie den getrennten Einbau der Befehle auf bestehenden ZIP-Installationen. Ein Terminalwechsel verwendet weiterhin Manifest, HTTPS-Prüfung, Vorbereitung und die bestätigte Aktivierung des bisherigen Menüs.
+- `VERSION`, `README.md` und `test_install.py` aktualisiert. Zehn Tests bestanden, einschließlich eines echten Git-Updates aus einem flachen Checkout auf einen neueren annotierten Tag und Prüfung der unveränderten direkten Argumente.
+
 ## 2026-12-21 – Installer beenden (1.1.1)
 
 - `install.py` bietet **q zum Abbrechen** in der Terminal-, Debian-,

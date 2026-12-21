@@ -71,6 +71,9 @@ Stand bleibt bei laufendem Terminal gespeichert. Die Aktivierung erfordert
 ein bestätigtes Wartungsfenster. Bei Bedarf den Einstieg zum Rückweg aufrufen.
 
 Ab Installer 1.1.1 beendet **q** die Menü- und Versionsauswahl direkt.
+Ab Installer 1.2.0 prüft der Start einen unveränderten Checkout auf
+neuere stabile GitHub-Tags und setzt den ursprünglichen Aufruf danach fort.
+Vorhandene lokale Änderungen bleiben erhalten.
 
 ```bash
 ./install.sh --rollback
@@ -108,4 +111,19 @@ verwenden. Der Updateassistent kommt aus dem gewählten Anlagenrelease.
 
 ```bash
 /opt/schrankeninstaller/install.sh
+```
+
+Auf einem vorhandenen Pi einmal die direkten Terminalbefehle einrichten.
+Dieser Schritt installiert das Befehlswerkzeug; die Terminalsoftware läuft weiter.
+
+```bash
+/opt/schrankeninstaller/install.sh --install-command
+```
+
+```bash
+sudo schrankenanlage --prepare-update
+```
+
+```bash
+sudo schrankenanlage --apply-update
 ```

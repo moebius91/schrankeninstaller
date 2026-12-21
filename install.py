@@ -1,5 +1,6 @@
 """Geführter Einstieg in die private Schrankenzentrale-Auslieferung."""
 
+import argparse
 import base64
 import fcntl
 import getpass
@@ -20,6 +21,8 @@ from urllib.request import build_opener, HTTPSHandler, HTTPRedirectHandler
 
 
 REPOSITORY = "moebius91/schrankenzentrale"
+PUBLIC_URL = "https://github.com/moebius91/schrankeninstaller.git"
+PUBLIC_HOME = Path("/opt/schrankeninstaller")
 TERMINAL_REPOSITORY = "moebius91/schrankeneinausfahrt"
 TOKEN_FILE = Path("/etc/schrankenanlage/github-token")
 RELEASE_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -28,6 +31,56 @@ COMPONENTS = ("server", "gui", "alpr", "pi-image")
 TERMINAL_DIR = Path("/opt/schrankeneinausfahrt")
 TERMINAL_CONFIG = Path("/etc/schrankeneinausfahrt/env")
 PREPARED_TERMINAL = Path("/var/lib/schrankeninstaller/terminal-update.json")
+TERMINAL_ACTIONS = {"--update": "1", "--prepare-update": "2", "--apply-update": "3", "--rollback": "4"}
+TERMINAL_BRIDGE = "# Managed by Schrankeninstaller (terminal command)"
+
+
+def refresh_public_installer(root):
+    if not (root / ".git").is_dir():
+        return False
+    owner = root.stat().st_uid
+    prefix = []
+    if owner != os.geteuid():
+        if os.geteuid() != 0 or os.environ.get("SUDO_UID") != str(owner):
+            return False
+        prefix = ["runuser", "-u", pwd.getpwuid(owner).pw_name, "--"]
+    command = [*prefix, "git", "-c", "core.hooksPath=/dev/null", "-c", "credential.helper=", "-C", str(root)]
+
+    def git(*args):
+        return subprocess.run([*command, *args], check=True, text=True, capture_output=True, timeout=60,
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout.strip()
+
+    try:
+        if git("remote", "get-url", "origin") != PUBLIC_URL:
+            return False
+        if git("status", "--porcelain"):
+            print("Installer-Checkout enthält lokale Änderungen. Der abgelegte Stand wird verwendet.", flush=True)
+            return False
+        current = (root / "VERSION").read_text().strip()
+        print(f"Installer {current}: Prüfe veröffentlichte Versionen auf GitHub.", flush=True)
+        tags = {}
+        for line in git("ls-remote", "--tags", "--refs", PUBLIC_URL).splitlines():
+            sha, ref = line.split()
+            match = RELEASE_TAG.fullmatch(ref.removeprefix("refs/tags/"))
+            if match:
+                tags[tuple(map(int, match.groups()))] = sha, ref
+        if not tags or max(tags) <= tuple(map(int, current.split("."))):
+            return False
+        expected, ref = tags[max(tags)]
+        git("fetch", "--no-tags", PUBLIC_URL, ref)
+        if git("rev-parse", "FETCH_HEAD") != expected or git("cat-file", "-t", "FETCH_HEAD") != "tag":
+            raise ValueError("Installer-Tag konnte nicht bestätigt werden.")
+        commit = git("rev-parse", "FETCH_HEAD^{commit}")
+        version = ref.removeprefix("refs/tags/v")
+        if git("show", f"{commit}:VERSION") != version:
+            raise ValueError("Installer-Version und GitHub-Tag stimmen nicht überein.")
+        git("merge-base", "--is-ancestor", "HEAD", commit)
+        git("checkout", "--detach", "--quiet", commit)
+        print(f"Installer {version} ist aktualisiert. Der Aufruf wird fortgesetzt.", flush=True)
+        return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("Installer-Aktualisierung konnte nicht abgeschlossen werden. Der abgelegte Stand wird verwendet.", flush=True)
+        return False
 
 
 def stored_token(path):
@@ -372,36 +425,54 @@ def write_terminal_preparation(manifest):
             staged.unlink(missing_ok=True)
 
 
-def terminal_installer(rollback_only=False):
+def install_terminal_command():
+    source = PUBLIC_HOME / "terminal-command.sh"
+    if not source.is_file() or any(path.is_symlink() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022
+                                   for path in (PUBLIC_HOME, source, PUBLIC_HOME / "install.sh")):
+        raise ValueError("Den Installer unter /opt/schrankeninstaller als root ablegen.")
+    if not (TERMINAL_DIR / "schrankenanlage").is_file():
+        raise ValueError("Für den Befehl muss bereits ein Terminal installiert sein.")
+    target = Path("/usr/local/bin/schrankenanlage")
+    if not target.is_file() or target.is_symlink() or target.stat().st_uid != 0 or target.stat().st_mode & 0o022:
+        raise ValueError("Die root-eigene Versionsabfrage des Terminalpakets fehlt.")
+    if TERMINAL_BRIDGE not in target.read_text():
+        subprocess.run(["install", "-D", "-m", "0755", target,
+                        "/usr/local/lib/schrankeninstaller/terminal-version"], check=True)
+    with tempfile.TemporaryDirectory(prefix=".schrankeninstaller-", dir=target.parent) as work:
+        command = Path(work) / "schrankenanlage"
+        subprocess.run(["install", "-m", "0755", source, command], check=True)
+        command.replace(target)
+    print("Terminal-Updatebefehle sind verfügbar.", flush=True)
+
+
+def terminal_installer(action=None, target=None):
     PREPARED_TERMINAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (PREPARED_TERMINAL.parent / "terminal.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run_terminal_menu(rollback_only)
+        run_terminal_menu(action, target)
 
 
-def run_terminal_menu(rollback_only=False):
+def run_terminal_menu(action=None, requested_target=None):
     current = installed_terminal_version()
-    if rollback_only:
-        if not current:
-            raise ValueError("Für die Rücksicherung muss ein Terminal installiert sein.")
-        if confirm("Vorherigen Terminalstand im Wartungsfenster wiederherstellen"):
-            subprocess.run(["bash", TERMINAL_DIR / "install/install.sh", "--rollback"], check=True)
-        return
-    if current:
+    if action and not current:
+        raise ValueError("Der Updatebefehl erfordert ein vorhandenes Terminal. Erst den Installer ohne Optionen starten.")
+    if current and not action:
         print(f"Installiertes Terminal: {current}")
         print("1  Terminal aktualisieren (vorbereiten und bestätigen)")
         print("2  Update bei laufendem Terminal vorbereiten")
         print("3  Vorbereitetes Update aktivieren")
         print("4  Vorherigen Stand wiederherstellen")
         print("5  Terminal provisionieren")
-    else:
+    elif not current:
         print("1  Raspberry-Pi-Terminal erstmalig installieren")
-    choice = menu_input("Auswahl", "1")
+    choice = action or menu_input("Auswahl", "1")
     if choice not in (("1", "2", "3", "4", "5") if current else ("1",)):
         raise ValueError("Bitte einen angebotenen Terminal-Installationsweg auswählen.")
     if choice == "4":
         if confirm("Vorherigen Terminalstand im Wartungsfenster wiederherstellen"):
             subprocess.run(["bash", TERMINAL_DIR / "install/install.sh", "--rollback"], check=True)
+            if (PUBLIC_HOME / "terminal-command.sh").is_file():
+                install_terminal_command()
         return
 
     token, previous_token = terminal_token()
@@ -410,6 +481,13 @@ def run_terminal_menu(rollback_only=False):
             raise ValueError("Kein vorbereitetes Paket vorhanden. Zuerst Auswahl 2 ausführen.")
         previous = json.loads(PREPARED_TERMINAL.read_text())
         tag = previous["release"]
+        if requested_target is not None and requested_target != tag:
+            raise ValueError(f"Vorbereitet ist {tag}. Das gewünschte Ziel zuerst vorbereiten.")
+    elif requested_target:
+        delivery = api_json(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{requested_target}", token)
+        if delivery["draft"] or delivery["prerelease"] or delivery["tag_name"] != requested_target:
+            raise ValueError(f"{requested_target} ist kein veröffentlichtes stabiles Anlagenrelease.")
+        tag = requested_target
     else:
         tag = select_release(token)
     with tempfile.TemporaryDirectory(prefix="schrankeninstaller-pi-") as work:
@@ -441,6 +519,8 @@ def run_terminal_menu(rollback_only=False):
             save_token(TOKEN_FILE, token, previous_token)
             subprocess.run(["bash", entry], cwd=package, env=terminal_service_environment(), check=True)
             provision_terminal(identity)
+            if (PUBLIC_HOME / "terminal-command.sh").is_file():
+                install_terminal_command()
             return
         if choice in ("1", "2"):
             if not confirm(f"Terminalupdate {current} → {target} bei laufendem Dienst vorbereiten"):
@@ -455,16 +535,40 @@ def run_terminal_menu(rollback_only=False):
             save_token(TOKEN_FILE, token, previous_token)
             subprocess.run(["bash", entry, "--apply-prepared"], cwd=package, check=True)
             PREPARED_TERMINAL.unlink(missing_ok=True)
+            if (PUBLIC_HOME / "terminal-command.sh").is_file():
+                install_terminal_command()
+
+
+def main(platform, arguments):
+    parser = argparse.ArgumentParser(description="Geführter Schrankeninstaller")
+    actions = parser.add_mutually_exclusive_group()
+    for flag, choice in TERMINAL_ACTIONS.items():
+        actions.add_argument(flag, dest="action", action="store_const", const=choice)
+    actions.add_argument("--install-command", action="store_true")
+    parser.add_argument("--target")
+    args = parser.parse_args(arguments)
+    if args.target and (args.action not in ("1", "2", "3") or not RELEASE_TAG.fullmatch(args.target)):
+        parser.error("--target erwartet einen Anlagen-Tag vX.Y.Z bei Vorbereitung oder Aktivierung.")
+    if platform != "terminal" and (args.install_command or args.action not in (None, "4")):
+        parser.error("Auf Debian die Updateoptionen über schrankenanlage aufrufen.")
+    installer_root = Path(__file__).resolve().parent
+    if refresh_public_installer(installer_root):
+        executable = installer_root / "install.sh"
+        os.execv(executable, [str(executable), *arguments])
+    if platform == "terminal":
+        if args.install_command:
+            install_terminal_command()
+        else:
+            terminal_installer(args.action, args.target)
+    elif args.action == "4":
+        subprocess.run(["/usr/local/bin/schrankenanlage", "--rollback"], check=True)
+    else:
+        install()
 
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) > 1 and sys.argv[1] == "terminal":
-            terminal_installer("--rollback" in sys.argv[2:])
-        elif "--rollback" in sys.argv[2:]:
-            subprocess.run(["/usr/local/bin/schrankenanlage", "--rollback"], check=True)
-        else:
-            install()
+        main(sys.argv[1] if len(sys.argv) > 1 else "kasse", sys.argv[2:])
     except (KeyboardInterrupt, EOFError):
         raise SystemExit("\nInstallation abgebrochen.") from None
     except (OSError, ValueError, KeyError) as error:

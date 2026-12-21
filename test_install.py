@@ -12,6 +12,40 @@ import install
 
 
 class BootstrapTest(unittest.TestCase):
+    def test_public_checkout_updates_in_place_to_newer_annotated_tag(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            source = root / "source"
+            checkout = root / "checkout"
+            subprocess.run(["git", "init", "-q", source], check=True)
+
+            def commit_version(value):
+                (source / "VERSION").write_text(value + "\n")
+                subprocess.run(["git", "-C", source, "add", "VERSION"], check=True)
+                git = ["git", "-C", source, "-c", "user.name=Installer Test", "-c", "user.email=test@example.invalid"]
+                subprocess.run([*git, "commit", "-qm", value], check=True)
+                subprocess.run([*git, "tag", "-am", value, f"v{value}"], check=True)
+
+            commit_version("1.2.0")
+            url = source.as_uri()
+            subprocess.run(["git", "clone", "-q", "--depth", "1", url, checkout], check=True)
+            commit_version("1.2.1")
+            with patch.object(install, "PUBLIC_URL", url), contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(install.refresh_public_installer(checkout))
+                self.assertFalse(install.refresh_public_installer(checkout))
+            self.assertEqual((checkout / "VERSION").read_text().strip(), "1.2.1")
+
+    def test_terminal_command_dispatch_uses_same_flags_and_target(self):
+        with patch.object(install, "refresh_public_installer", return_value=False), \
+                patch.object(install, "terminal_installer") as terminal:
+            install.main("terminal", ["--prepare-update", "--target", "v1.26.0"])
+            terminal.assert_called_once_with("2", "v1.26.0")
+        with patch.object(install, "refresh_public_installer", return_value=True), \
+                patch.object(install.os, "execv", side_effect=SystemExit(0)) as restart:
+            with self.assertRaises(SystemExit):
+                install.main("terminal", ["--apply-update"])
+            self.assertEqual(restart.call_args.args[1][-1], "--apply-update")
+
     def test_free_component_selection_is_canonical_and_rejects_image_without_gui(self):
         with patch("builtins.input", return_value="3 1"), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(install.select_components(), ("server", "alpr"))

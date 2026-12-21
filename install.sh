@@ -5,13 +5,10 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
     printf '%s\n' './install.sh' \
         'Startet die geführte Einrichtung für Debian 13 (amd64) oder Raspberry Pi OS.' \
         'Fragt bei Bedarf nach dem GitHub-Token für die privaten Auslieferungsrepositorys.' \
+        'Pi: --install-command richtet schrankenanlage für ein vorhandenes Terminal ein.' \
+        'Pi: --update, --prepare-update und --apply-update starten direkt den gewählten Updateweg.' \
         '--rollback: letzten verfügbaren Rückweg nach Bestätigung ausführen.'
     exit 0
-fi
-
-if [[ $# != 0 && ( $# != 1 || "${1:-}" != --rollback ) ]]; then
-    printf '%s\n' 'Aufruf: ./install.sh [--help | --rollback]' >&2
-    exit 2
 fi
 
 if [[ ! -t 0 ]]; then
