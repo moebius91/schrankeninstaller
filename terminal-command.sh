@@ -3,6 +3,14 @@
 set -euo pipefail
 
 case "${1:-}" in
+    --schedule-update)
+        shift
+        exec /usr/local/sbin/schranken-service-control schedule "$@"
+        ;;
+    --update-status)
+        if (( $# != 1 )); then exit 2; fi
+        exec /usr/local/sbin/schranken-service-control status terminal
+        ;;
     --version)
         exec /usr/local/lib/schrankeninstaller/terminal-version "$@"
         ;;

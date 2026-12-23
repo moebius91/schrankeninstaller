@@ -7,12 +7,20 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
         'Fragt bei Bedarf nach dem GitHub-Token für die privaten Auslieferungsrepositorys.' \
         'Pi: --install-command richtet schrankenanlage für ein vorhandenes Terminal ein.' \
         'Pi: --update, --prepare-update und --apply-update starten direkt den gewählten Updateweg. --service-confirmed ist für den freigegebenen Servicebereich vorgesehen.' \
+        'Pi: sudo schrankenanlage --schedule-update [--target vX.Y.Z] plant ein vorbereitetes Update am nächsten sicheren Betriebsfenster.' \
+        'Pi: schrankenanlage --update-status zeigt den laufenden Updateauftrag.' \
         '--check-update vergleicht installierte und veröffentlichte Versionen.' \
         '--rollback: letzten verfügbaren Rückweg nach Bestätigung ausführen.'
     exit 0
 fi
 
-if [[ ! -t 0 && "${1:-}" != --check-update ]]; then
+# The root service helper supplies this exact, already confirmed terminal operation.
+service_confirmed=false
+if (( EUID == 0 && $# == 4 )) && [[ "${1:-}" == --prepare-update || "${1:-}" == --apply-update ]] &&
+   [[ "${2:-}" == --target && "${3:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "${4:-}" == --service-confirmed ]]; then
+    service_confirmed=true
+fi
+if [[ ! -t 0 && "${1:-}" != --check-update && "$service_confirmed" != true ]]; then
     printf '%s\n' 'Bitte in einem interaktiven Terminal starten.' >&2
     exit 1
 fi

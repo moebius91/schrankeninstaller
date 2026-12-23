@@ -1,3 +1,7 @@
+# 2026-12-23 – Geplante Terminalaktivierung (1.5.0)
+
+- `terminal-command.sh` leitet die eigenständigen Befehle `--schedule-update` (optionaler exakter Zieltag) und `--update-status` an den Terminal-Servicehelfer weiter. `install.sh` erklärt die neuen Befehle und lässt den exakt zielgebundenen, bereits bestätigten root-Auftrag des Servicehelfers ohne TTY passieren. `VERSION`, `README.md` und `test_install.py` nachgeführt. 13 Installer-Tests einschließlich tatsächlicher Shell-Weitergabe in ein temporäres Hilfsprogramm bestanden; Bash-Syntax geprüft. Veröffentlichung und Installation dieses Entwicklungsstands sind noch offen.
+
 # 2026-12-23 – Servicebereich (1.4.0)
 
 - `install.py`, `install.sh`, `VERSION`, `test_install.py` und `README.md`: Bestätigte, explizite Terminal-Updateziele aus dem Servicebereich unterstützen. Der vorhandene GitHub-Zugang und die genaue HTTPS-Serverversion werden geprüft; die getrennte Vorbereitung und Aktivierung bleiben erhalten. Zwölf Installer-Tests lokal bestanden, einschließlich expliziter Ziel- und Bestätigungsparameter.
