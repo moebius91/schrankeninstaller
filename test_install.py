@@ -29,13 +29,13 @@ class BootstrapTest(unittest.TestCase):
                     patch.object(install, "published_release_tags", return_value=[tag]), \
                     patch.object(install, "tagged_commit", return_value="b" * 40), \
                     patch.object(install, "api_json", return_value=contents), \
-                    patch.object(install, "public_versions", return_value={(1, 3, 0): ("c" * 40, "refs/tags/v1.3.0")}), \
+                    patch.object(install, "public_versions", return_value={(1, 4, 0): ("c" * 40, "refs/tags/v1.4.0")}), \
                     patch.object(install, "refresh_public_installer") as refresh, \
                     patch.object(install, "terminal_installer") as activate, \
                     patch.object(install, "save_token") as save, contextlib.redirect_stdout(output):
                 install.main("terminal", ["--check-update"])
             self.assertIn(f"Terminal: installiert {current} | verfügbar 3.20.0 | {expected}", output.getvalue())
-            self.assertIn("Installer: installiert 1.3.0 | verfügbar 1.3.0 | Aktuell", output.getvalue())
+            self.assertIn("Installer: installiert 1.4.0 | verfügbar 1.4.0 | Aktuell", output.getvalue())
             refresh.assert_not_called()
             activate.assert_not_called()
             save.assert_not_called()
@@ -67,12 +67,20 @@ class BootstrapTest(unittest.TestCase):
         with patch.object(install, "refresh_public_installer", return_value=False), \
                 patch.object(install, "terminal_installer") as terminal:
             install.main("terminal", ["--prepare-update", "--target", "v1.26.0"])
-            terminal.assert_called_once_with("2", "v1.26.0")
+            terminal.assert_called_once_with("2", "v1.26.0", service_confirmed=False)
         with patch.object(install, "refresh_public_installer", return_value=True), \
                 patch.object(install.os, "execv", side_effect=SystemExit(0)) as restart:
             with self.assertRaises(SystemExit):
                 install.main("terminal", ["--apply-update"])
             self.assertEqual(restart.call_args.args[1][-1], "--apply-update")
+
+    def test_service_update_requires_explicit_target_and_passes_confirmation(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            install.main("terminal", ["--apply-update", "--service-confirmed"])
+        with patch.object(install, "refresh_public_installer", return_value=False), \
+                patch.object(install, "terminal_installer") as terminal:
+            install.main("terminal", ["--apply-update", "--target", "v1.34.0", "--service-confirmed"])
+            terminal.assert_called_once_with("3", "v1.34.0", service_confirmed=True)
 
     def test_free_component_selection_is_canonical_and_rejects_image_without_gui(self):
         with patch("builtins.input", return_value="3 1"), contextlib.redirect_stdout(io.StringIO()):

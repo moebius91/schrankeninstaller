@@ -6,7 +6,7 @@ if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
         'Startet die geführte Einrichtung für Debian 13 (amd64) oder Raspberry Pi OS.' \
         'Fragt bei Bedarf nach dem GitHub-Token für die privaten Auslieferungsrepositorys.' \
         'Pi: --install-command richtet schrankenanlage für ein vorhandenes Terminal ein.' \
-        'Pi: --update, --prepare-update und --apply-update starten direkt den gewählten Updateweg.' \
+        'Pi: --update, --prepare-update und --apply-update starten direkt den gewählten Updateweg. --service-confirmed ist für den freigegebenen Servicebereich vorgesehen.' \
         '--check-update vergleicht installierte und veröffentlichte Versionen.' \
         '--rollback: letzten verfügbaren Rückweg nach Bestätigung ausführen.'
     exit 0

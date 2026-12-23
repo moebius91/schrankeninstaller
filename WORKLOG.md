@@ -1,3 +1,7 @@
+# 2026-12-23 – Servicebereich (1.4.0)
+
+- `install.py`, `install.sh`, `VERSION`, `test_install.py` und `README.md`: Bestätigte, explizite Terminal-Updateziele aus dem Servicebereich unterstützen. Der vorhandene GitHub-Zugang und die genaue HTTPS-Serverversion werden geprüft; die getrennte Vorbereitung und Aktivierung bleiben erhalten. Zwölf Installer-Tests lokal bestanden, einschließlich expliziter Ziel- und Bestätigungsparameter.
+
 # Worklog
 
 ## 2026-12-21 – Terminal- und Installer-Version vergleichen (1.3.0)

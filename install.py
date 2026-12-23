@@ -305,12 +305,13 @@ class NoRedirect(HTTPRedirectHandler):
         raise ValueError("Der Schrankenserver darf nicht auf einen anderen Endpunkt umleiten.")
 
 
-def verify_terminal_server(url, certificate, expected):
+def verify_terminal_server(url, certificate, expected, *, service_confirmed=False):
     print(f"Dieses Anlagenrelease setzt die freigegebene Kombination mit Server {expected} voraus.")
-    actual = input("Installierte Serverversion (auf dem Server schrankenanlage --version): ").strip()
-    if actual != expected:
-        raise ValueError(f"Server {actual} ist für dieses Ziel nicht freigegeben. Benötigt wird Server {expected}. "
-                         "Eine zum Server passende Anlagenversion wählen oder den Server zuerst aktualisieren.")
+    if not service_confirmed:
+        actual = input("Installierte Serverversion (auf dem Server schrankenanlage --version): ").strip()
+        if actual != expected:
+            raise ValueError(f"Server {actual} ist für dieses Ziel nicht freigegeben. Benötigt wird Server {expected}. "
+                             "Eine zum Server passende Anlagenversion wählen oder den Server zuerst aktualisieren.")
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
             or parsed.path not in ("", "/") or parsed.query or parsed.fragment
@@ -322,6 +323,8 @@ def verify_terminal_server(url, certificate, expected):
         if (response.status != 200 or response.read(16).strip() != b"OK"
                 or response.headers.get("X-Schranken-Api-Version", "").split(".")[0] != "2"):
             raise ValueError("Der Schrankenserver ist nicht betriebsbereit oder meldet keine API V2.")
+        if service_confirmed and response.headers.get("X-Schranken-Server-Version") != expected:
+            raise ValueError(f"Die freigegebene Serverversion {expected} wurde am erreichbaren Server nicht bestätigt.")
     print("Serververbindung mit TLS und API V2 geprüft.")
 
 
@@ -457,7 +460,7 @@ def terminal_service_environment():
     return {**os.environ, "SERVICE_USER": username, "SERVICE_GROUP": grp.getgrgid(user.pw_gid).gr_name}
 
 
-def terminal_token():
+def terminal_token(*, service_confirmed=False):
     repositories = f"{REPOSITORY} und {TERMINAL_REPOSITORY}"
     previous = stored_token(TOKEN_FILE)
     if previous:
@@ -467,6 +470,8 @@ def terminal_token():
         except ValueError:
             print("Der bisherige Token erlaubt keinen Abruf des Terminalrepositorys. "
                   "Bitte einen neuen Token mit Zugriff auf beide Repositorys eingeben.")
+    if service_confirmed:
+        raise ValueError(f"GitHub-Token mit Zugriff auf {repositories} unter {TOKEN_FILE} erforderlich.")
     token = request_token(repositories)
     api_json("", token, TERMINAL_REPOSITORY)
     api_json("", token)
@@ -508,14 +513,14 @@ def install_terminal_command():
     print("Terminal-Updatebefehle sind verfügbar.", flush=True)
 
 
-def terminal_installer(action=None, target=None):
+def terminal_installer(action=None, target=None, *, service_confirmed=False):
     PREPARED_TERMINAL.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (PREPARED_TERMINAL.parent / "terminal.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run_terminal_menu(action, target)
+        run_terminal_menu(action, target, service_confirmed=service_confirmed)
 
 
-def run_terminal_menu(action=None, requested_target=None):
+def run_terminal_menu(action=None, requested_target=None, *, service_confirmed=False):
     current = installed_terminal_version()
     if action and not current:
         raise ValueError("Der Updatebefehl erfordert ein vorhandenes Terminal. Erst den Installer ohne Optionen starten.")
@@ -538,7 +543,7 @@ def run_terminal_menu(action=None, requested_target=None):
                 install_terminal_command()
         return
 
-    token, previous_token = terminal_token()
+    token, previous_token = terminal_token(service_confirmed=service_confirmed)
     if choice == "3":
         if not PREPARED_TERMINAL.is_file():
             raise ValueError("Kein vorbereitetes Paket vorhanden. Zuerst Auswahl 2 ausführen.")
@@ -547,7 +552,7 @@ def run_terminal_menu(action=None, requested_target=None):
         if requested_target is not None and requested_target != tag:
             raise ValueError(f"Vorbereitet ist {tag}. Das gewünschte Ziel zuerst vorbereiten.")
     elif requested_target:
-        delivery = api_json(f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{requested_target}", token)
+        delivery = api_json(f"/releases/tags/{requested_target}", token)
         if delivery["draft"] or delivery["prerelease"] or delivery["tag_name"] != requested_target:
             raise ValueError(f"{requested_target} ist kein veröffentlichtes stabiles Anlagenrelease.")
         tag = requested_target
@@ -570,7 +575,7 @@ def run_terminal_menu(action=None, requested_target=None):
         entry = checkout_terminal(manifest, token, package)
         identity = terminal_identity(package) if not current or choice == "5" else None
         url, certificate = identity[:2] if identity else existing_terminal_server()
-        verify_terminal_server(url, certificate, manifest["versions"]["schrankenserver"])
+        verify_terminal_server(url, certificate, manifest["versions"]["schrankenserver"], service_confirmed=service_confirmed)
         if choice == "5":
             if confirm("Geräteprovisionierung übernehmen und Terminaldienst starten"):
                 save_token(TOKEN_FILE, token, previous_token)
@@ -586,7 +591,7 @@ def run_terminal_menu(action=None, requested_target=None):
                 install_terminal_command()
             return
         if choice in ("1", "2"):
-            if not confirm(f"Terminalupdate {current} → {target} bei laufendem Dienst vorbereiten"):
+            if not service_confirmed and not confirm(f"Terminalupdate {current} → {target} bei laufendem Dienst vorbereiten"):
                 return
             save_token(TOKEN_FILE, token, previous_token)
             subprocess.run(["bash", entry, "--prepare"], cwd=package, check=True)
@@ -594,7 +599,7 @@ def run_terminal_menu(action=None, requested_target=None):
             if choice == "2":
                 print("Vorbereitung abgeschlossen. Zur späteren Aktivierung Installer erneut starten und Auswahl 3 wählen.")
                 return
-        if confirm(f"Terminal {target} im Wartungsfenster aktivieren"):
+        if service_confirmed or confirm(f"Terminal {target} im Wartungsfenster aktivieren"):
             save_token(TOKEN_FILE, token, previous_token)
             subprocess.run(["bash", entry, "--apply-prepared"], cwd=package, check=True)
             PREPARED_TERMINAL.unlink(missing_ok=True)
@@ -610,7 +615,10 @@ def main(platform, arguments):
     actions.add_argument("--install-command", action="store_true")
     actions.add_argument("--check-update", action="store_true")
     parser.add_argument("--target")
+    parser.add_argument("--service-confirmed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(arguments)
+    if args.service_confirmed and (platform != "terminal" or args.action not in ("2", "3") or not args.target):
+        parser.error("--service-confirmed benötigt ein ausdrückliches Terminal-Updateziel.")
     if args.target and (args.action not in ("1", "2", "3") or not RELEASE_TAG.fullmatch(args.target)):
         parser.error("--target erwartet einen Anlagen-Tag vX.Y.Z bei Vorbereitung oder Aktivierung.")
     if platform != "terminal" and (args.install_command or args.action not in (None, "4")):
@@ -631,7 +639,7 @@ def main(platform, arguments):
         else:
             if installed_terminal_version() and (PUBLIC_HOME / "terminal-command.sh").is_file():
                 install_terminal_command()
-            terminal_installer(args.action, args.target)
+            terminal_installer(args.action, args.target, service_confirmed=args.service_confirmed)
     elif args.action == "4":
         subprocess.run(["/usr/local/bin/schrankenanlage", "--rollback"], check=True)
     else:

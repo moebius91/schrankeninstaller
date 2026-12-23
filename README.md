@@ -138,3 +138,7 @@ sudo schrankenanlage --prepare-update
 ```bash
 sudo schrankenanlage --apply-update
 ```
+
+### Servicebereich der Kasse
+
+Ab Version 1.4.0 kann der installierte Systemhelfer Terminalupdates ohne interaktive Eingabe vorbereiten und aktivieren. Die Aktion benötigt ein ausdrücklich bestätigtes Anlagenrelease, einen eingerichteten root-privaten GitHub-Zugang und einen per HTTPS geprüften Serverstand, der dem Manifest entspricht. Die Bestätigung erfolgt in der Kassen-GUI. Der Terminaldienst wird bei der Vorbereitung nicht gestoppt.
